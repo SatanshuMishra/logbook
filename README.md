@@ -81,13 +81,15 @@ Every tool that changes a document sends its change through the same checker as 
 
 ## Command line
 
-The plugin also ships a `logbook` command, in `bin/logbook`, for a process that has no Claude Code session, such as a pipeline run working unattended. It reads and writes the same threads as the tools, through the same checker, the same commits and the same push.
+The plugin also ships a `logbook` command, in `bin/logbook`, for a Claude Code session, which records with one Bash command, and for a process that has no session, such as a pipeline run working unattended. It reads and writes the same threads as the tools, through the same checker, the same commits and the same push.
 
 ```sh
-logbook update_thread|record_decision|park_thread --repo <root> --writer <name> --args <json>
+logbook open_thread|update_thread|record_decision|park_thread|resume_thread [--repo <root>] [--writer <name>] --args <json|->
 ```
 
-A write runs that tool with its MCP input object, given as JSON in `--args`, and commits exactly as the tool does. The writer is `run:<slug>` for a run or a session id for a session, and the commit names it on its `Writer:` line, so the history of a thread says which run or session wrote each version.
+A write runs that tool with its MCP input object, given as JSON in `--args` or, with `--args -`, on standard input, and commits exactly as the tool does. `--repo` names the repository whose threads it writes and defaults to the repository of the current folder. The `open_thread` tool files a thread under the repository the session started in, so a session working on another repository opens its thread with `logbook open_thread --repo <root>`.
+
+Inside a Claude Code session `--writer` may be left out, and the command writes as that session. `open_thread` and `resume_thread` make the writer the thread's holder, so they refuse a run as the writer. The writer is `run:<slug>` for a run or a session id for a session, and the commit names it on its `Writer:` line, so the history of a thread says which run or session wrote each version.
 
 ```sh
 logbook decisions --repo <root> --thread <slug>
@@ -95,7 +97,7 @@ logbook decisions --repo <root> --thread <slug>
 
 `decisions` prints every decision recorded on the thread, oldest first, as a JSON array of `{id, title, outcome}`. A decision stays listed after its line leaves Decisions in force, and a line there that no record wrote follows the recorded ones.
 
-Exit 0 prints the result as one JSON line on stdout. Exit 1 is a refusal: it prints the refusal as one JSON line on stdout and its message on stderr, and leaves the thread unchanged. Exit 2 is a usage error. The command never reads input, so it never waits for an answer.
+Exit 0 prints the result as one JSON line on stdout. Exit 1 is a refusal: it prints the refusal as one JSON line on stdout and its message on stderr, and leaves the thread unchanged. Exit 2 is a usage error. The command reads standard input only for `--args -`, so it never waits for an answer.
 
 A command write never touches a session's working copy. When a session holds the same thread and has an edit pending, its next settle carries that edit onto the newer version, so neither the command nor the session loses the other's writes.
 

@@ -15,7 +15,7 @@ export type CommandContext = {
   readStdin: () => string
 }
 
-type WriteCommand = 'update_thread' | 'record_decision' | 'park_thread' | 'resume_thread'
+type WriteCommand = 'open_thread' | 'update_thread' | 'record_decision' | 'park_thread' | 'resume_thread'
 
 type CommandName = WriteCommand | 'decisions'
 
@@ -33,8 +33,8 @@ type Invocation =
 
 type Located = { ok: true; repo: string } | { ok: false; result: CommandResult }
 
-const WRITE_COMMANDS: readonly WriteCommand[] = ['update_thread', 'record_decision', 'park_thread', 'resume_thread']
-const HOLDING_COMMAND: WriteCommand = 'resume_thread'
+const WRITE_COMMANDS: readonly WriteCommand[] = ['open_thread', 'update_thread', 'record_decision', 'park_thread', 'resume_thread']
+const HOLDING_COMMANDS: readonly WriteCommand[] = ['open_thread', 'resume_thread']
 const STDIN_ARGS = '-'
 const COMMAND_NAMES: readonly CommandName[] = [...WRITE_COMMANDS, 'decisions']
 const FLAG_NAMES: readonly FlagName[] = ['repo', 'writer', 'args', 'thread']
@@ -132,7 +132,7 @@ const sessionWriter = (tool: WriteCommand, context: CommandContext): Parsed<Chos
 const chooseWriter = (tool: WriteCommand, flags: Flags, context: CommandContext): Parsed<ChosenWriter> => {
   const writer = flags.writer === undefined ? sessionWriter(tool, context) : parseWriter(flags.writer)
   if (!writer.ok) return writer
-  return tool === HOLDING_COMMAND && writer.value.name.startsWith(RUN_WRITER_PREFIX)
+  return HOLDING_COMMANDS.includes(tool) && writer.value.name.startsWith(RUN_WRITER_PREFIX)
     ? failed(`${tool} needs a session id as its writer, since a run never holds a thread`)
     : writer
 }
@@ -178,6 +178,7 @@ const writeEntry = (tool: WriteCommand): CommandEntry => ({
 })
 
 const COMMAND_TABLE: Readonly<Record<CommandName, CommandEntry>> = {
+  open_thread: writeEntry('open_thread'),
   update_thread: writeEntry('update_thread'),
   record_decision: writeEntry('record_decision'),
   park_thread: writeEntry('park_thread'),

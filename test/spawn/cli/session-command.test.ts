@@ -1,12 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readHold, takeHold, type Hold } from '../../../src/thread/holds.ts'
-import { findRepository, type RepoPaths } from '../../../src/thread/paths.ts'
+import { findRepository, workingCopyPath, type RepoPaths } from '../../../src/thread/paths.ts'
 import { commitDocuments } from '../../../src/thread/store.ts'
 import { writeWorkingCopy } from '../../../src/thread/working-copy.ts'
 import { rawGit } from '../../support/git-fixture.ts'
@@ -52,7 +52,7 @@ const STATE_DOCUMENT = [
   ''
 ].join('\n')
 
-type Seeded = { repo: string; subfolder: string; paths: RepoPaths; env: Record<string, string> }
+type Seeded = { root: string; repo: string; subfolder: string; paths: RepoPaths; env: Record<string, string> }
 
 type Run = { status: number | null; stdout: string; stderr: string }
 
@@ -62,6 +62,16 @@ const mustGit = (repo: string, args: string[]): string => {
   return result.stdout
 }
 
+const initRepository = (repo: string): void => {
+  mkdirSync(repo, { recursive: true })
+  mustGit(repo, ['init', '--quiet', '--initial-branch=main'])
+  mustGit(repo, ['config', 'user.name', 'Session Tester'])
+  mustGit(repo, ['config', 'user.email', 'session@logbook.test'])
+  writeFileSync(join(repo, 'README.md'), 'session command test repository\n')
+  mustGit(repo, ['add', 'README.md'])
+  mustGit(repo, ['commit', '--quiet', '-m', 'initial commit'])
+}
+
 const withThread = (fn: (seeded: Seeded) => void): void => {
   const root = mkdtempSync(join(tmpdir(), 'logbook-session-command-'))
   try {
@@ -69,15 +79,10 @@ const withThread = (fn: (seeded: Seeded) => void): void => {
     const home = join(root, 'home')
     const metrics = join(root, 'metrics')
     const subfolder = join(repo, 'src', 'login')
+    initRepository(repo)
     mkdirSync(subfolder, { recursive: true })
     mkdirSync(home)
     mkdirSync(metrics)
-    mustGit(repo, ['init', '--quiet', '--initial-branch=main'])
-    mustGit(repo, ['config', 'user.name', 'Session Tester'])
-    mustGit(repo, ['config', 'user.email', 'session@logbook.test'])
-    writeFileSync(join(repo, 'README.md'), 'session command test repository\n')
-    mustGit(repo, ['add', 'README.md'])
-    mustGit(repo, ['commit', '--quiet', '-m', 'initial commit'])
     const env = { PATH: process.env.PATH ?? '', HOME: home, PLUGIN_METRICS_DIR: metrics }
     const rt = testRuntime({ env, sessionId: SESSION })
     const found = findRepository(rt, repo)
@@ -87,7 +92,7 @@ const withThread = (fn: (seeded: Seeded) => void): void => {
       message: 'open_thread fix-login: opened'
     })
     assert.ok(seeded.ok, `the thread must be seeded: ${JSON.stringify(seeded)}`)
-    fn({ repo, subfolder, paths: found.value, env })
+    fn({ root, repo, subfolder, paths: found.value, env })
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -241,5 +246,66 @@ test('session-command.resume-refuses-a-run-writer', () => {
     usageLine(run)
     assert.equal(holdOf(seeded), null)
     assert.equal(tipOf(seeded.repo), before)
+  })
+})
+
+const NEW_THREAD = JSON.stringify({
+  slug: 'meadow-engine',
+  title: 'Build the meadow engine',
+  goal: 'The meadow renders.',
+  next_step: 'Draw one blade of grass.'
+})
+
+const threadFiles = (repo: string): string[] =>
+  mustGit(repo, ['ls-tree', '--name-only', THREADS_REF]).split('\n').filter((name) => name !== '')
+
+test('session-command.open-files-the-thread-under-the-named-repository', () => {
+  withThread((seeded) => {
+    const named = join(seeded.root, 'named')
+    initRepository(named)
+    const found = findRepository(testRuntime({ env: seeded.env, sessionId: SESSION }), named)
+    assert.ok(found.ok, 'the named repository must be found')
+    const copyInNamed = workingCopyPath(found.value, 'meadow-engine')
+    const copyInCurrent = workingCopyPath(seeded.paths, 'meadow-engine')
+    assert.ok(copyInNamed.ok && copyInCurrent.ok)
+    const before = tipOf(seeded.repo)
+    const run = runCommand(
+      ['open_thread', '--repo', named, '--args', '-'],
+      seeded.repo,
+      { ...seeded.env, CLAUDE_PROJECT_DIR: seeded.repo, CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_PID: String(process.pid) },
+      NEW_THREAD
+    )
+    const result = jsonLine(run)
+    assert.equal(result.thread_id, 'meadow-engine')
+    assert.equal(result.path, copyInNamed.value)
+    assert.deepEqual(threadFiles(named), ['meadow-engine.md'])
+    assert.equal(lastMessageLine(named), `Writer: ${SESSION}`)
+    assert.equal(
+      readFileSync(copyInNamed.value, 'utf8'),
+      mustGit(named, ['cat-file', 'blob', `${THREADS_REF}:meadow-engine.md`])
+    )
+    const hold = readHold(found.value, 'meadow-engine')
+    assert.equal(hold?.holder, SESSION)
+    assert.equal(hold?.process, process.pid)
+    assert.equal(tipOf(seeded.repo), before)
+    assert.equal(readHold(seeded.paths, 'meadow-engine'), null)
+    assert.equal(existsSync(copyInCurrent.value), false)
+  })
+})
+
+test('session-command.open-refuses-a-run-writer', () => {
+  withThread((seeded) => {
+    const before = tipOf(seeded.repo)
+    const run = runCommand(['open_thread', '--writer', 'run:demo', '--args', NEW_THREAD], seeded.repo, seeded.env)
+    assert.ok(usageLine(run).includes('open_thread needs a session id as its writer'), describeRun(run))
+    assert.equal(tipOf(seeded.repo), before)
+  })
+})
+
+test('session-command.usage-names-open-thread', () => {
+  withThread((seeded) => {
+    const [, synopsis = ''] = usageLine(runCommand([], seeded.repo, seeded.env)).split('usage: logbook ')
+    const [commands = ''] = synopsis.split(' ')
+    assert.ok(commands.slice(1, -1).split('|').includes('open_thread'), synopsis)
   })
 })
