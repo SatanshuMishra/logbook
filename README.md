@@ -97,7 +97,7 @@ logbook decisions --repo <root> --thread <slug>
 
 `decisions` prints every decision recorded on the thread, oldest first, as a JSON array of `{id, title, outcome}`. A decision stays listed after its line leaves Decisions in force, and a line there that no record wrote follows the recorded ones.
 
-Exit 0 prints the result as one JSON line on stdout. Exit 1 is a refusal: it prints the refusal as one JSON line on stdout and its message on stderr, and leaves the thread unchanged. Exit 2 is a usage error. The command reads standard input only for `--args -`, so it never waits for an answer.
+Exit 0 prints the result as one JSON line on stdout. Exit 1 is a refusal: it prints the refusal as one JSON line on stdout and its message on stderr, and leaves the thread unchanged, except that an `open_thread` stopped by a failed write after its document was committed leaves a thread with no working copy or no hold, which `resume_thread` repairs. Exit 2 is a usage error. The command reads standard input only for `--args -`, so it never waits for an answer.
 
 A command write never touches a session's working copy. When a session holds the same thread and has an edit pending, its next settle carries that edit onto the newer version, so neither the command nor the session loses the other's writes.
 

@@ -293,6 +293,34 @@ test('session-command.open-files-the-thread-under-the-named-repository', () => {
   })
 })
 
+test('session-command.open-reply-names-the-repository-in-its-update-command', () => {
+  withThread((seeded) => {
+    const named = join(seeded.root, "o'brien notes")
+    initRepository(named)
+    const found = findRepository(testRuntime({ env: seeded.env, sessionId: SESSION }), named)
+    assert.ok(found.ok, 'the named repository must be found')
+    const run = runCommand(
+      ['open_thread', '--repo', named, '--args', '-'],
+      seeded.repo,
+      { ...seeded.env, CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_PID: String(process.pid) },
+      NEW_THREAD
+    )
+    const keepTrue = String(jsonLine(run).keep_true)
+    const quoted = `'${found.value.root.split("'").join("'\\''")}'`
+    const namedCommand = `logbook update_thread --repo ${quoted} --args -`
+    assert.ok(keepTrue.includes(namedCommand), keepTrue)
+    assert.ok(keepTrue.includes('after each step without being asked'), keepTrue)
+    const update = spawnSync('sh', ['-c', namedCommand.replace('logbook', JSON.stringify(COMMAND))], {
+      cwd: seeded.repo,
+      env: { ...seeded.env, CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_PID: String(process.pid) },
+      input: JSON.stringify({ thread_id: 'meadow-engine', next_step: 'Measure the meadow again.' }),
+      encoding: 'utf8'
+    })
+    assert.equal(update.status, 0, update.stderr)
+    assert.match(mustGit(named, ['cat-file', 'blob', `${THREADS_REF}:meadow-engine.md`]), /Measure the meadow again\./)
+  })
+})
+
 test('session-command.open-refuses-a-run-writer', () => {
   withThread((seeded) => {
     const before = tipOf(seeded.repo)

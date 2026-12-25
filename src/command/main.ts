@@ -226,9 +226,27 @@ const writerRuntime = (repo: string, writer: ChosenWriter): Runtime => {
   }
 }
 
+const OPENS_A_THREAD: WriteCommand = 'open_thread'
+
+const shellQuoted = (text: string): string => `'${text.split("'").join("'\\''")}'`
+
+const keepTrueIn = (root: string): string =>
+  `Keep the state document true with one Bash command, logbook update_thread --repo ${shellQuoted(root)} --args - with the JSON on standard input, chained after git commit when a step was committed. Logbook asks for it only for a thread of the repository this session started in, so for a thread of any other repository run it after each step without being asked.`
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const namingItsRepository = (rt: Runtime, repo: string, outcome: ToolOutcome<unknown>): ToolOutcome<unknown> => {
+  if (outcome.kind !== 'ok' || !isRecord(outcome.structured)) return outcome
+  const found = findRepository(rt, repo)
+  if (!found.ok) return outcome
+  return { ...outcome, structured: { ...outcome.structured, keep_true: keepTrueIn(found.value.root) } }
+}
+
 const runWrite = async (invocation: Extract<Invocation, { kind: 'write' }>, repo: string): Promise<CommandResult> => {
   const rt = writerRuntime(repo, invocation.writer)
-  return writeResult(invocation.tool, await runTool(rt, specNamed(invocation.tool), invocation.args))
+  const outcome = await runTool(rt, specNamed(invocation.tool), invocation.args)
+  return writeResult(invocation.tool, invocation.tool === OPENS_A_THREAD ? namingItsRepository(rt, repo, outcome) : outcome)
 }
 
 const runDecisions = (invocation: Extract<Invocation, { kind: 'decisions' }>, repo: string): CommandResult => {
