@@ -103,3 +103,10 @@ test('claude-receives-the-command.startup-pickup-says-no-resume-call-is-needed',
     assert.ok(opening.includes('no resume_thread call'), opening)
   })
 })
+
+test('open-tool-names-the-command-for-another-repository', () => {
+  assert.match(
+    openThreadTool.description,
+    /filed under the repository this session started in\. For work in another repository, run logbook open_thread --repo <its root> --args - in Bash instead/
+  )
+})
